@@ -1,0 +1,147 @@
+{
+  "rows": 254710,
+  "cities": 29,
+  "features": [
+    "PM10_ug_m3",
+    "Carbon_Monoxide_ug_m3",
+    "Nitrogen_Dioxide_ug_m3",
+    "Ozone_ug_m3",
+    "Dust_ug_m3",
+    "UV_Index",
+    "Hour",
+    "Month"
+  ],
+  "validation": {
+    "one row per city and hour": true,
+    "every city covers every hour": true,
+    "PM2.5 is never missing": true,
+    "missing readings are below 0.1%": true,
+    "pollutant readings are not negative": true,
+    "PM2.5 exceeds PM10 in fewer than 0.1% of rows": true,
+    "coordinates are valid": true,
+    "Hazardous_Event means European_AQI above 100": true
+  },
+  "results": {
+    "random_split": {
+      "random_forest": {
+        "mae": 2.35,
+        "r2": 0.983
+      },
+      "linear_regression": {
+        "mae": 11.27,
+        "r2": 0.753
+      }
+    },
+    "future_months": {
+      "random_forest": {
+        "mae": 3.21,
+        "r2": 0.95
+      },
+      "linear_regression": {
+        "mae": 9.5,
+        "r2": 0.812
+      }
+    },
+    "unseen_cities": {
+      "random_forest": {
+        "mae": 4.24,
+        "r2": 0.94
+      },
+      "linear_regression": {
+        "mae": 13.26,
+        "r2": 0.165
+      }
+    },
+    "unseen_city_folds": [
+      {
+        "cities": [
+          "Bogota",
+          "Dhaka",
+          "Karachi",
+          "Los Angeles",
+          "Paris",
+          "Tokyo"
+        ],
+        "random_forest": {
+          "mae": 1.75,
+          "r2": 0.984
+        },
+        "linear_regression": {
+          "mae": 9.21,
+          "r2": 0.554
+        }
+      },
+      {
+        "cities": [
+          "Beijing",
+          "Delhi",
+          "Johannesburg",
+          "London",
+          "New York",
+          "Tehran"
+        ],
+        "random_forest": {
+          "mae": 3.67,
+          "r2": 0.965
+        },
+        "linear_regression": {
+          "mae": 18.82,
+          "r2": 0.581
+        }
+      },
+      {
+        "cities": [
+          "Bangkok",
+          "Chicago",
+          "Jakarta",
+          "Lima",
+          "Mumbai",
+          "Shanghai"
+        ],
+        "random_forest": {
+          "mae": 2.0,
+          "r2": 0.991
+        },
+        "linear_regression": {
+          "mae": 10.96,
+          "r2": 0.758
+        }
+      },
+      {
+        "cities": [
+          "Cairo",
+          "Istanbul",
+          "Lahore",
+          "Moscow",
+          "Riyadh",
+          "Seoul"
+        ],
+        "random_forest": {
+          "mae": 11.59,
+          "r2": 0.824
+        },
+        "linear_regression": {
+          "mae": 21.4,
+          "r2": -1.876
+        }
+      },
+      {
+        "cities": [
+          "Buenos Aires",
+          "Dubai",
+          "Lagos",
+          "Mexico City",
+          "Sao Paulo"
+        ],
+        "random_forest": {
+          "mae": 2.18,
+          "r2": 0.937
+        },
+        "linear_regression": {
+          "mae": 5.89,
+          "r2": 0.809
+        }
+      }
+    ]
+  }
+}

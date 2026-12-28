@@ -1,8 +1,9 @@
-import streamlit as st
+import joblib
 import pandas as pd
 import plotly.express as px
-import joblib
-from datetime import datetime
+import streamlit as st
+
+from air_quality.data import FEATURES, add_time_features, load_raw
 
 st.set_page_config(
     page_title="Air Quality Prediction Dashboard",
@@ -220,15 +221,7 @@ div[data-testid="stAlert"] {
 # ======================
 @st.cache_data
 def load_data():
-    df = pd.read_csv("global_urban_smog_pm25_hourly.csv")
-    df["Timestamp"] = pd.to_datetime(df["Timestamp"])
-
-    df["Hour"] = df["Timestamp"].dt.hour
-    df["Day"] = df["Timestamp"].dt.day
-    df["Month"] = df["Timestamp"].dt.month
-    df["DayOfWeek"] = df["Timestamp"].dt.dayofweek
-
-    return df.dropna()
+    return add_time_features(load_raw())
 
 @st.cache_resource
 def load_model():
@@ -518,26 +511,19 @@ with col2:
     uv = st.number_input("UV Index", value=float(default_data["UV_Index"].mean()))
 
 with col3:
-    aqi = st.number_input("European AQI", value=float(default_data["European_AQI"].mean()))
     hour = st.slider("Hour", 0, 23, int(default_data["Hour"].mean()))
     month = st.slider("Month", 1, 12, int(default_data["Month"].mean()))
 
-day = datetime.today().day
-day_of_week = datetime.today().weekday()
-
-input_data = pd.DataFrame({
-    "PM10_ug_m3": [pm10],
-    "Carbon_Monoxide_ug_m3": [carbon],
-    "Nitrogen_Dioxide_ug_m3": [nitrogen],
-    "Ozone_ug_m3": [ozone],
-    "Dust_ug_m3": [dust],
-    "UV_Index": [uv],
-    "European_AQI": [aqi],
-    "Hour": [hour],
-    "Day": [day],
-    "Month": [month],
-    "DayOfWeek": [day_of_week]
-})
+input_data = pd.DataFrame([{
+    "PM10_ug_m3": pm10,
+    "Carbon_Monoxide_ug_m3": carbon,
+    "Nitrogen_Dioxide_ug_m3": nitrogen,
+    "Ozone_ug_m3": ozone,
+    "Dust_ug_m3": dust,
+    "UV_Index": uv,
+    "Hour": hour,
+    "Month": month,
+}])[FEATURES]
 
 if st.button("Predict PM2.5"):
     prediction = model.predict(input_data)[0]

@@ -1,153 +1,87 @@
 # Air Quality Prediction Dashboard
 
-Live Demo:  
-https://air-quality-prediction-dashboard-isx8qdwcwfxfar6li9ncx8.streamlit.app/
+Estimates fine-particle pollution (PM2.5) from other air readings, and maps pollution across 29 cities.
 
-GitHub Repository:  
-https://github.com/nesaugust/air-quality-prediction-dashboard
+[Live dashboard](https://air-quality-prediction-dashboard-isx8qdwcwfxfar6li9ncx8.streamlit.app/) · Python, scikit-learn, Plotly, Streamlit
 
-A machine learning dashboard built with Python and Streamlit to predict PM2.5 air pollution levels and analyze global urban air quality trends.
+![Dashboard](dashboard.png)
 
----
+## 1. The problem
 
-## Project Overview
+PM2.5 is one of the most harmful common air pollutants, but not every monitoring site measures it.
 
-This project uses hourly air quality data from multiple global cities to predict PM2.5 levels using a Random Forest regression model. The dashboard enables users to monitor pollution trends, explore highly polluted cities, visualize pollution levels on an interactive global map, and generate PM2.5 predictions based on environmental indicators.
+**Question:** can PM2.5 be estimated from the other readings a site already has, including in a city the model has never seen?
 
-The application combines machine learning, data visualization, and interactive analytics within a modern Streamlit dashboard interface.
+This is an estimate of the current hour from same-hour readings. It is not a forecast.
 
----
+## 2. The data
 
-## Features
+`global_urban_smog_pm25_hourly.csv` has 254,736 rows: every hour from 22 May 2025 to 22 May 2026 for 29 cities. Each row has PM2.5, PM10, carbon monoxide, nitrogen dioxide, ozone, dust, UV index and the European Air Quality Index.
 
-- PM2.5 prediction using machine learning
-- Interactive global pollution dashboard
-- City and date filtering
-- PM2.5 trend visualization over time
-- Top polluted cities analysis
-- Interactive global pollution map
-- Hazardous air quality event monitoring
-- User input prediction tool
-- Modern dark blue dashboard UI
-- Real-time interactive visualizations
+## 3. Data cleaning
 
----
+- **Missing values:** 26 rows lack PM10. All are from Riyadh during hazardous pollution, and one holds the highest PM2.5 in the dataset (624 µg/m³). They are left out of training but kept on the dashboard, so the worst readings stay visible.
+- **Removed inputs:** the European AQI and the hazardous-event flag. The index is calculated partly from PM2.5, so using it would hand the model part of the answer. Accuracy is almost the same without it.
+- **Added inputs:** hour of day and month.
 
-## Dataset
+## 4. Data validation
 
-The dataset contains hourly urban air quality measurements, including:
+`air_quality/data.py` runs eight checks before training and stops if any fail. They include one row per city and hour, no gaps in any city's timeline, no negative readings, PM2.5 rarely above PM10, and valid coordinates.
 
-- PM2.5
-- PM10
-- Carbon Monoxide
-- Nitrogen Dioxide
-- Ozone
-- Dust
-- UV Index
-- European AQI
-- City coordinates and location
-- Hazardous event indicators
-- Timestamp-based environmental data
+## 5. Modelling
 
----
+The model is a Random Forest with 30 trees and a maximum depth of 12, trained on 50,000 rows to keep the deployed file small. Linear regression is the baseline.
 
-## Tech Stack
+Neighbouring hours in one city are nearly identical, so a random split puts near-copies of the test data into training. Two harder tests are reported alongside it:
 
-- Python
-- Pandas
-- Scikit-learn
-- Random Forest Regressor
-- Streamlit
-- Plotly
-- Joblib
+<!-- RESULTS:START -->
+| Test | Random Forest MAE | Random Forest R² | Linear Regression MAE |
+|---|---:|---:|---:|
+| Random 80/20 split (optimistic) | 2.35 | 0.983 | 11.27 |
+| Last 60 days, trained on earlier data | 3.21 | 0.950 | 9.50 |
+| Cities never seen in training (5-fold mean) | 4.24 | 0.940 | 13.26 |
 
----
+MAE is in µg/m³. The hardest group of unseen cities (Cairo, Istanbul, Lahore, Moscow, Riyadh, Seoul) has an MAE of 11.59.
+<!-- RESULTS:END -->
 
-## Machine Learning Model
+**What this means**
 
-The target variable is:
+- The random split makes the model look almost twice as accurate as it is in a new city.
+- It still clearly beats linear regression in every test.
+- Accuracy varies by place. Check it against local readings before relying on it somewhere new.
 
-```text
-PM2_5_ug_m3
-```
+## 6. The final product
 
-The model was trained using a Random Forest Regressor with engineered time-based features, including:
+A Streamlit dashboard with:
 
-- Hour
-- Day
-- Month
-- Day of Week
+- a world map of the latest PM2.5 reading in each city;
+- trends and a ranking of the most polluted cities, filtered by city and date;
+- a form that estimates PM2.5 from entered readings.
 
-The trained model is saved using Joblib for efficient deployment and fast prediction within the Streamlit application.
-
-## Dashboard Components
-
-### Global Pollution Map
-
-Interactive visualization of PM2.5 levels across global cities using geographic mapping.
-
-### PM2.5 Trend Analysis
-
-Time-series visualization of PM2.5 pollution trends.
-
-### Top Polluted Cities
-
-Ranking of cities with the highest average PM2.5 levels.
-
-### Prediction Tool
-
-Interactive machine learning prediction form using environmental indicators.
-
-### KPI Metrics
-
-Summary statistics including:
-
-- Average PM2.5
-- Maximum PM2.5
-- Average AQI
-- Hazardous event count
-
----
-
-## How to Run Locally
-
-Clone the repository:
-
-```bash
-git clone https://github.com/nesaugust/air-quality-prediction-dashboard.git
-```
-
-Install dependencies:
+## Run it
 
 ```bash
 pip install -r requirements.txt
-```
-
-Run the Streamlit app:
-
-```bash
+python train_model.py       # validate, evaluate, train, refresh this README
 streamlit run app.py
+python -m pytest            # needs: pip install pytest
 ```
 
----
-
-## Project Structure
+GitHub Actions repeats the validation, training and tests on every push.
 
 ```text
-air-quality-prediction-dashboard/
-│
-├── app.py
-├── train_model.py
-├── pm25_model_small.pkl
-├── requirements.txt
-├── README.md
-├── global_urban_smog_pm25_hourly.csv
+air_quality/data.py       loading, validation, features
+train_model.py            evaluation and training
+app.py                    dashboard
+pm25_model_small.pkl      trained model
+reports/metrics.json      every result shown above, per city group
+tests/                    data, leakage and dashboard tests
 ```
 
----
+## Limitations and next steps
 
-## Author
+- One year of data cannot show whether a seasonal pattern repeats.
+- PM10 physically includes PM2.5, so the model depends on a PM10 sensor being present.
+- A true forecast would need past readings and weather as inputs.
 
-Created by Agnes Jeni Makay
-
-Built with Python, Machine Learning, Streamlit, and interactive data visualization tools.
+**Author:** Agnes Jeni Makay · [LinkedIn](https://www.linkedin.com/in/agnes-makay) · [Portfolio](https://nesaugust.github.io/)
