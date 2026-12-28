@@ -1,94 +1,135 @@
-import pandas as pd
+"""Evaluate and train the PM2.5 model.
+
+Run from the repository root:
+    python train_model.py
+
+Neighbouring hours in one city are nearly identical, so a random split flatters
+the model. It is therefore also tested on future months and on unseen cities.
+"""
+
+import json
+import re
+
 import joblib
-
-from sklearn.model_selection import train_test_split
+import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, r2_score
+from sklearn.model_selection import GroupKFold, train_test_split
 
-# =========================
-# LOAD DATA
-# =========================
-df = pd.read_csv("global_urban_smog_pm25_hourly.csv")
+from air_quality.data import FEATURES, POLLUTANTS, ROOT, TARGET, load_clean, load_raw, validate
 
-# Convert timestamp
-df["Timestamp"] = pd.to_datetime(df["Timestamp"])
+SEED = 42
+TRAIN_ROWS = 50_000  # keeps the deployed model file small
+FUTURE_DAYS = 60
+MODEL_PATH = ROOT / "pm25_model_small.pkl"
+METRICS_PATH = ROOT / "reports" / "metrics.json"
+README_PATH = ROOT / "README.md"
 
-# =========================
-# FEATURE ENGINEERING
-# =========================
-df["Hour"] = df["Timestamp"].dt.hour
-df["Day"] = df["Timestamp"].dt.day
-df["Month"] = df["Timestamp"].dt.month
-df["DayOfWeek"] = df["Timestamp"].dt.dayofweek
 
-# Drop missing values
-df = df.dropna()
+def forest() -> RandomForestRegressor:
+    return RandomForestRegressor(
+        n_estimators=30, max_depth=12, min_samples_leaf=5, random_state=SEED, n_jobs=-1
+    )
 
-# =========================
-# USE SMALLER SAMPLE
-# =========================
-# Reduce dataset size for lighter model
-sample_size = min(50000, len(df))
-df = df.sample(n=sample_size, random_state=42)
 
-# =========================
-# FEATURES & TARGET
-# =========================
-features = [
-    "PM10_ug_m3",
-    "Carbon_Monoxide_ug_m3",
-    "Nitrogen_Dioxide_ug_m3",
-    "Ozone_ug_m3",
-    "Dust_ug_m3",
-    "UV_Index",
-    "European_AQI",
-    "Hour",
-    "Day",
-    "Month",
-    "DayOfWeek"
-]
+def fit_and_score(model, features, train: pd.DataFrame, test: pd.DataFrame) -> dict:
+    sample = train.sample(min(TRAIN_ROWS, len(train)), random_state=SEED)
+    model.fit(sample[features], sample[TARGET])
+    prediction = model.predict(test[features])
+    return {
+        "mae": round(mean_absolute_error(test[TARGET], prediction), 2),
+        "r2": round(r2_score(test[TARGET], prediction), 3),
+    }
 
-X = df[features]
-y = df["PM2_5_ug_m3"]
 
-# =========================
-# SPLIT DATA
-# =========================
-X_train, X_test, y_train, y_test = train_test_split(
-    X,
-    y,
-    test_size=0.2,
-    random_state=42
-)
+def evaluate(df: pd.DataFrame) -> dict:
+    train, test = train_test_split(df, test_size=0.2, random_state=SEED)
+    results = {
+        "random_split": {
+            "random_forest": fit_and_score(forest(), FEATURES, train, test),
+            "linear_regression": fit_and_score(LinearRegression(), POLLUTANTS, train, test),
+        }
+    }
 
-# =========================
-# LIGHTWEIGHT MODEL
-# =========================
-model = RandomForestRegressor(
-    n_estimators=30,
-    max_depth=12,
-    min_samples_leaf=5,
-    random_state=42,
-    n_jobs=-1
-)
+    cutoff = df["Timestamp"].max() - pd.Timedelta(days=FUTURE_DAYS)
+    past, future = df[df["Timestamp"] < cutoff], df[df["Timestamp"] >= cutoff]
+    results["future_months"] = {
+        "random_forest": fit_and_score(forest(), FEATURES, past, future),
+        "linear_regression": fit_and_score(LinearRegression(), POLLUTANTS, past, future),
+    }
 
-# Train model
-model.fit(X_train, y_train)
+    folds = []
+    for train_idx, test_idx in GroupKFold(5).split(df, groups=df["City"]):
+        seen, unseen = df.iloc[train_idx], df.iloc[test_idx]
+        folds.append({
+            "cities": sorted(unseen["City"].unique()),
+            "random_forest": fit_and_score(forest(), FEATURES, seen, unseen),
+            "linear_regression": fit_and_score(LinearRegression(), POLLUTANTS, seen, unseen),
+        })
+    results["unseen_cities"] = {
+        name: {
+            "mae": round(sum(f[name]["mae"] for f in folds) / len(folds), 2),
+            "r2": round(sum(f[name]["r2"] for f in folds) / len(folds), 3),
+        }
+        for name in ("random_forest", "linear_regression")
+    }
+    results["unseen_city_folds"] = folds
+    return results
 
-# =========================
-# EVALUATION
-# =========================
-y_pred = model.predict(X_test)
 
-mae = mean_absolute_error(y_test, y_pred)
-r2 = r2_score(y_test, y_pred)
+def results_markdown(results: dict) -> str:
+    rows = [
+        ("Random 80/20 split (optimistic)", "random_split"),
+        (f"Last {FUTURE_DAYS} days, trained on earlier data", "future_months"),
+        ("Cities never seen in training (5-fold mean)", "unseen_cities"),
+    ]
+    lines = [
+        "| Test | Random Forest MAE | Random Forest R² | Linear Regression MAE |",
+        "|---|---:|---:|---:|",
+    ]
+    for label, key in rows:
+        rf, lr = results[key]["random_forest"], results[key]["linear_regression"]
+        lines.append(f"| {label} | {rf['mae']:.2f} | {rf['r2']:.3f} | {lr['mae']:.2f} |")
+    worst = max(results["unseen_city_folds"], key=lambda f: f["random_forest"]["mae"])
+    lines += [
+        "",
+        f"MAE is in µg/m³. The hardest group of unseen cities ({', '.join(worst['cities'])}) "
+        f"has an MAE of {worst['random_forest']['mae']:.2f}.",
+    ]
+    return "\n".join(lines)
 
-print("MAE:", round(mae, 2))
-print("R2 Score:", round(r2, 2))
 
-# =========================
-# SAVE MODEL
-# =========================
-joblib.dump(model, "pm25_model_small.pkl", compress=3)
+def update_readme(markdown: str) -> None:
+    """Refresh the results block so the README cannot drift from the model."""
+    text = README_PATH.read_text(encoding="utf-8")
+    block = f"<!-- RESULTS:START -->\n{markdown}\n<!-- RESULTS:END -->"
+    text = re.sub(
+        r"<!-- RESULTS:START -->.*<!-- RESULTS:END -->", lambda _: block, text, flags=re.S
+    )
+    README_PATH.write_text(text, encoding="utf-8")
 
-print("Model saved as pm25_model_small.pkl")
+
+def main() -> None:
+    checks = validate(load_raw())
+    for name, ok in checks.items():
+        print(f"[{'PASS' if ok else 'FAIL'}] {name}")
+    if not all(checks.values()):
+        raise SystemExit("Data validation failed; model was not trained.")
+
+    df = load_clean()
+    results = evaluate(df)
+    markdown = results_markdown(results)
+    print(markdown)
+
+    sample = df.sample(TRAIN_ROWS, random_state=SEED)
+    joblib.dump(forest().fit(sample[FEATURES], sample[TARGET]), MODEL_PATH, compress=3)
+    METRICS_PATH.parent.mkdir(exist_ok=True)
+    report = {"rows": len(df), "cities": int(df["City"].nunique()), "features": FEATURES,
+              "validation": checks, "results": results}
+    METRICS_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    update_readme(markdown)
+
+
+if __name__ == "__main__":
+    main()
